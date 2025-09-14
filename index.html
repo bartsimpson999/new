@@ -1,0 +1,153 @@
+<html>
+  <head>
+    <title>Snake</title>
+    <link rel="stylesheet" type="text/css" href="snake.css" />
+
+    <script src="jquery-1.9.1.js" type="text/javascript"></script>
+    <script src="underscore.js" type="text/javascript"></script>
+    <!-- Ethers.js per MetaMask / on-chain -->
+    <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js" integrity="sha256-kQqL8RrH5E9pN1gqS50erwbS9a2yUI0eZlYoRGkjc58=" crossorigin="anonymous"></script>
+    <!-- Firebase compat (per match/lobby su Pages) - sostituisci la config in firebase-config.js -->
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+
+    <script type="text/javascript" src="snake.js"></script>
+    <script type="text/javascript" src="controller.js"></script>
+    <script type="text/javascript" src="wager.js"></script>
+    <script type="text/javascript" src="multiplayer.js"></script>
+    <!-- Facoltativo: crea questo file con la tua config Firebase -->
+    <script type="text/javascript" src="firebase-config.js"></script>
+  </head>
+  <body>
+    <div id="walletBar" style="display:flex;justify-content:center;align-items:center;gap:12px;padding:10px 0;flex-wrap:wrap;">
+      <button id="connectButton">Connect MetaMask</button>
+      <span id="walletAddress" style="font-family: monospace; color: #333;"></span>
+    </div>
+    <div id="controls" style="display:flex;flex-direction:column;gap:8px;align-items:center;margin-bottom:8px;">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:center;">
+        <input id="roomId" placeholder="Room ID" style="padding:6px;" />
+        <button id="createRoom">Create Room</button>
+        <button id="joinRoom">Join Room</button>
+        <label style="display:flex;align-items:center;gap:6px;">
+          <input type="checkbox" id="playForMoney" /> Wager mode (on-chain)
+        </label>
+      </div>
+      <div id="wagerBox" style="display:none;gap:6px;flex-wrap:wrap;justify-content:center;">
+        <input id="tokenAddress" placeholder="ERC20 Token Address" style="padding:6px;min-width:320px;" />
+        <input id="stakeAmount" placeholder="Stake (token units)" style="padding:6px;min-width:180px;" />
+        <button id="approveBtn">Approve</button>
+        <button id="createMatchBtn">Create Match</button>
+        <button id="joinMatchBtn">Join Match</button>
+      </div>
+      <div id="status" style="font-family:monospace;color:#444;"></div>
+    </div>
+    <div style="padding-left: 30%">
+      <canvas id="canvas" width="500px" height="500px"></canvas>
+    </div>
+    <script type="text/javascript">
+      (function () {
+        var btn = document.getElementById('connectButton');
+        var addrSpan = document.getElementById('walletAddress');
+
+        function setAddress(address) {
+          if (address) {
+            addrSpan.textContent = address;
+            btn.style.display = 'none';
+          } else {
+            addrSpan.textContent = '';
+            btn.style.display = '';
+          }
+        }
+
+        async function connect() {
+          if (typeof window.ethereum === 'undefined') {
+            alert('MetaMask non rilevato. Installa l\'estensione per continuare.');
+            return;
+          }
+          try {
+            var accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
+            setAddress(accounts && accounts[0]);
+          } catch (err) {
+            console.error('Connessione MetaMask fallita:', err);
+          }
+        }
+
+        function handleAccountsChanged(accounts) {
+          setAddress(accounts && accounts[0]);
+        }
+
+        if (typeof window.ethereum !== 'undefined') {
+          window.ethereum.request({ method: 'eth_accounts' }).then(handleAccountsChanged).catch(function(){});
+          window.ethereum.on && window.ethereum.on('accountsChanged', handleAccountsChanged);
+        }
+
+        btn && btn.addEventListener('click', connect);
+
+        // UI multiplayer/wager
+        var playForMoney = document.getElementById('playForMoney');
+        var wagerBox = document.getElementById('wagerBox');
+        var statusEl = document.getElementById('status');
+        function setStatus(txt) { statusEl.textContent = txt || ''; }
+        playForMoney.addEventListener('change', function(){
+          wagerBox.style.display = this.checked ? 'flex' : 'none';
+          window.MULTI_WAGER = !!this.checked;
+        });
+
+        // Firebase init if config provided
+        if (window.FIREBASE_CONFIG) {
+          try {
+            window.Multiplayer.initFirebase(window.FIREBASE_CONFIG);
+          } catch(e) { console.warn('Firebase init failed:', e); }
+        } else {
+          console.warn('Firebase config not found. Multiplayer will not work until configured.');
+        }
+
+        function getRoomId() { return document.getElementById('roomId').value.trim(); }
+        document.getElementById('createRoom').addEventListener('click', async function(){
+          var rid = getRoomId(); if (!rid) return alert('Inserisci Room ID');
+          setStatus('Creating room ' + rid + '...');
+          try { window.MULTI_MODE = 'online'; await window.Multiplayer.createRoom(rid); setStatus('Room created. Share the Room ID and click canvas to start.'); }
+          catch(e){ console.error(e); alert('Create room failed: ' + e.message); setStatus(''); }
+        });
+        document.getElementById('joinRoom').addEventListener('click', async function(){
+          var rid = getRoomId(); if (!rid) return alert('Inserisci Room ID');
+          setStatus('Joining room ' + rid + '...');
+          try { window.MULTI_MODE = 'online'; await window.Multiplayer.joinRoom(rid); setStatus('Joined room. Wait for host to start.'); }
+          catch(e){ console.error(e); alert('Join room failed: ' + e.message); setStatus(''); }
+        });
+
+        // Wager buttons
+        document.getElementById('approveBtn').addEventListener('click', async function(){
+          try {
+            var token = document.getElementById('tokenAddress').value.trim();
+            var amt = document.getElementById('stakeAmount').value.trim();
+            if (!token || !amt) return alert('Token e Stake richiesti');
+            await window.Wager.ensureSigner();
+            await window.Wager.approve(token, window.Wager.CONTRACT_ADDRESS, amt);
+            alert('Approve inviato');
+          } catch(e){ alert('Approve errore: ' + e.message); }
+        });
+        document.getElementById('createMatchBtn').addEventListener('click', async function(){
+          try {
+            var token = document.getElementById('tokenAddress').value.trim();
+            var amt = document.getElementById('stakeAmount').value.trim();
+            if (!token || !amt) return alert('Token e Stake richiesti');
+            await window.Wager.ensureSigner();
+            var matchId = await window.Wager.createMatch(token, amt);
+            setStatus('Match creato: ' + matchId + '. L\'altro giocatore può unirsi.');
+            window.Multiplayer.setMatchId(matchId);
+          } catch(e){ alert('Create match errore: ' + e.message); }
+        });
+        document.getElementById('joinMatchBtn').addEventListener('click', async function(){
+          try {
+            await window.Wager.ensureSigner();
+            var mid = window.Multiplayer.getMatchId();
+            if (mid == null) return alert('MatchId non impostato (host deve crearlo)');
+            await window.Wager.joinMatch(mid);
+            setStatus('Partecipazione al match inviata.');
+          } catch(e){ alert('Join match errore: ' + e.message); }
+        });
+      })();
+    </script>
+  </body>
+</html>
